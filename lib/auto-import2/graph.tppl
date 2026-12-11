@@ -1,0 +1,42 @@
+import "stdlib::mexpr/compute-graph/runtime.mc"
+
+// The types of the `info` bound by each kind of arm in an `infer`
+// statement. `M` and `U` are the marker and update types of the
+// model, `O` the type of its result, and `S` and `R` the local state
+// and return types of the event of the arm.
+
+type CreateInfo[M, U, O, S, R] = CreateInfo {
+  // Continue with the initial marker and local state of this
+  // occurrence of the event, and what the event returns to the model
+  next : Function(M, S, R) => GraphStep[M, U, O]
+}
+
+type UpdateInfo[M, U, O, S, R] = UpdateInfo {
+  prevReturn : R,
+  prevMarker : M,
+  localState : S,
+  // At least one of these two is true
+  eventUpdated : Bool,
+  targeted : Bool,
+  // Continue with a new return value
+  update : Function(U, S, R) => GraphStep[M, U, O],
+  // Continue with the previous return value
+  keep : Function(U, S) => GraphStep[M, U, O]
+}
+
+type DeleteInfo[M, U, O, S, R] = DeleteInfo {
+  prevReturn : R,
+  localState : S,
+  next : Function() => GraphStep[M, U, O]
+}
+
+type DoneInfo[M, U, O] = DoneInfo {
+  result : O,
+  resultUpdated : Bool,
+  newMarker : M,
+  markerUpdate : U,
+  // Start a new update, targeting the parts of the graph whose
+  // marker satisfies the given predicate `p`, which must satisfy
+  // `p(addM(a, b)) == p(a) || p(b)`
+  startUpdate : Function(Function(M) => Bool) => GraphStep[M, U, O]
+}

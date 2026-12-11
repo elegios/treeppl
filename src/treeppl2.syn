@@ -1,0 +1,265 @@
+language TreePPL2
+
+include "tppl-lexer-extensions.mc"
+
+-- Basic tokens
+token String {
+  repr = StringRepr {},
+  constructor = StringTok,
+  fragment = StringTokenParser,
+  ty = String,
+}
+token LIdent {
+  repr = LIdentRepr {},
+  constructor = LIdentTok,
+  fragment = LIdentTokenParser,
+  ty = String,
+}
+token UIdent {
+  repr = UIdentRepr {},
+  constructor = UIdentTok,
+  fragment = UIdentTokenParser,
+  ty = String,
+}
+
+-- Wrapping tokens that just change the type in the AST
+token UName {
+  base = UIdent,
+  wrap = nameNoSym,
+  ty = Name,
+}
+token LName {
+  base = LIdent,
+  wrap = nameNoSym,
+  ty = Name,
+}
+
+token Integer {
+  repr = IntRepr {},
+  constructor = IntTok,
+  fragment = UIntTokenParser,
+  ty = Int,
+}
+
+token Real {
+  repr = FloatRepr {},
+  constructor = FloatTok,
+  fragment = UFloatTokenParser,
+  ty = Float,
+}
+
+token {fragment = OperatorTokenParser,}
+token {fragment = CommaTokenParser,}
+token {fragment = SemiTokenParser,}
+token {fragment = BracketTokenParser,}
+
+token {fragment = TpplLineCommentParser,}
+token {fragment = TpplMultilineCommentParser,}
+token {fragment = WhitespaceParser,}
+
+token {fragment = ErrorTokenParser,}
+
+type FileTppl
+type DeclTppl
+type TypeTppl
+type Con
+type StmtTppl
+type ExprTppl { grouping = "(" ")", }
+
+start FileTppl
+
+/-
+A TreePPL file consists of one more declarations.
+-/
+prod DeclSequence: FileTppl =
+  ("import" imports:String)*
+  decls:DeclTppl+
+
+prod Named: TypeTppl = name:UName
+prod TypeAppOrSequence: TypeTppl = ty:TypeTppl "[" (args:TypeTppl ("," args:TypeTppl)*)? "]"
+prod FunTypeTppl: TypeTppl = "Function" "(" (params:TypeTppl ("," params:TypeTppl)*)? ")" "=>" ret:TypeTppl
+
+-- `Function() => A[]` is a function returning a sequence
+precedence {
+  TypeAppOrSequence;
+  FunTypeTppl;
+}
+
+prod AtomicReal: TypeTppl = "Real"
+prod AtomicBool: TypeTppl = "Bool"
+prod AtomicInt: TypeTppl = "Int"
+prod TpplStr: TypeTppl = "String"
+prod Nothing: TypeTppl = "(" ")"
+
+/-
+A function is declared with the keyword function, it has zero or more
+arguments, all of which are type-annotated, it has an optional return
+type, and the body is given in { }. It consists of statements.
+-/
+prod Fun: DeclTppl =
+  "function" name:LName
+  ("[" tyParams:UName ("," tyParams:UName)* "]")?
+  "(" (args:{name:LName ":" ty:TypeTppl} args:{"," name:LName ":" ty:TypeTppl}*)? ")"
+  ("=>" returnTy:TypeTppl)?
+  "{" body:StmtTppl* "}"
+
+/-
+An event is declared like a function without a body. `with` gives the
+type of the local state a runner keeps for each occurrence of the
+event, `=>` the type the event returns to the model. Both default to
+`()`.
+-/
+prod Event: DeclTppl =
+  "event" name:LName
+  ("[" tyParams:UName ("," tyParams:UName)* "]")?
+  "(" (args:{name:LName ":" ty:TypeTppl} args:{"," name:LName ":" ty:TypeTppl}*)? ")"
+  ("with" stateTy:TypeTppl)?
+  ("=>" returnTy:TypeTppl)?
+
+/-
+The entry point of a program. Its parameters are the inputs of the
+program, given as json either when compiling or when running the
+compiled program.
+-/
+prod Infer: DeclTppl =
+  "infer"
+  "(" (args:{name:LName ":" ty:TypeTppl} args:{"," name:LName ":" ty:TypeTppl}*)? ")"
+  "{" body:StmtTppl* "}"
+
+/-
+A (type) constructor is similar to a function but needs to have at least one
+argument, and does not have the optional postfix :SomeType
+-/
+prod TypeCon: Con =
+ name:UName "{"( fields:{name:LIdent ":" ty:TypeTppl} ("," fields:{name:LIdent ":" ty:TypeTppl})*)? "}"
+
+/- Here is how you declare a type -/
+prod Type: DeclTppl =
+  "type"
+  ( constructor:
+    { name:UName
+      ("[" params:UName ("," params:UName)* "]")?
+      "="
+      ("|"? cons:Con)
+      ("|" cons:Con)*
+    }
+  | alias:
+    { "alias" name:UName
+      ("[" params:UName ("," params:UName)* "]")?
+      "=" ty:TypeTppl
+    }
+  )
+
+
+/-
+Expressions
+-/
+prod Integer: ExprTppl = val:Integer
+prod TpplString: ExprTppl = val:String
+prod Real: ExprTppl = val:Real
+prod Variable: ExprTppl = ident:LName
+prod True: ExprTppl = "true"
+prod False: ExprTppl = "false"
+prod Sequence: ExprTppl = "[" (values:ExprTppl ("," values:ExprTppl)*)? "]"
+
+-- infix left Addition: Expr = "+"
+prod left Add: ExprTppl = left:ExprTppl "+" right:ExprTppl
+-- infix Multiplication: Expr = "*"
+prod left Mul: ExprTppl = left:ExprTppl "*" right:ExprTppl
+-- inflix Subtraction: Expr = "-"
+prod left Sub: ExprTppl = left:ExprTppl "-" right:ExprTppl
+--prefix negative Numbers
+prod Neg: ExprTppl = "-" right:ExprTppl
+-- infix Division: Expr = "/"
+prod left Div: ExprTppl = left:ExprTppl "/" right:ExprTppl
+-- Power: Expr = "^"
+prod left Power: ExprTppl = left:ExprTppl "^" right:ExprTppl
+
+-- is
+prod Is: ExprTppl = thing:ExprTppl "is" constructor:UName
+-- to
+prod To: ExprTppl = beginVal:ExprTppl "to" endVal:ExprTppl
+-- Comparisons
+prod left Less: ExprTppl = left:ExprTppl "<" right:ExprTppl
+prod left Greater: ExprTppl = left:ExprTppl ">" right:ExprTppl
+prod left LessEq: ExprTppl = left:ExprTppl "<=" right:ExprTppl
+prod left GreaterEq: ExprTppl = left:ExprTppl ">=" right:ExprTppl
+prod left Equal: ExprTppl = left:ExprTppl "==" right:ExprTppl
+prod left Unequal: ExprTppl = left:ExprTppl "!=" right:ExprTppl
+-- Boolean operators
+infix left And: ExprTppl = "&&"
+infix left Or: ExprTppl = "||"
+prefix Not: ExprTppl = "!"
+-- List operations
+postfix Subscript: ExprTppl = "[" idx:ExprTppl (":" lastIdx:ExprTppl)? "]"
+-- Conversions, not sure this is actually what we want in the end
+prod ConvIntToReal: ExprTppl = "Real" "(" val:ExprTppl ")"
+
+-- Anonymous functions
+
+prod AnonFun: ExprTppl = "function"
+  "(" (args:{name:LName ":" ty:TypeTppl} args:{"," name:LName ":" ty:TypeTppl}*)? ")"
+  ("=>" retTy:TypeTppl)? "{" stmts:StmtTppl* "}"
+
+-- Function call as expression
+prod FunCall: ExprTppl = f:ExprTppl "(" (args:ExprTppl ("," args:ExprTppl)*)? ")"
+prod PartialApplication: ExprTppl = "_"
+
+prod Projection: ExprTppl = target:ExprTppl "." field:LIdent
+
+precedence {
+  Projection FunCall Subscript;
+  Not Neg;
+  Mul Div;
+  Add Sub;
+  ~Less Greater LessEq GreaterEq Equal Unequal;
+  ~And Or;
+}
+
+prod Record: ExprTppl =
+  "{"
+  (fields:{key:LIdent ("=" value:ExprTppl)?} fields:{"," key:LIdent ("=" value:ExprTppl)?}*)?
+  "}"
+prod Constructor: ExprTppl =
+  name:UName "{"
+  (fields:{key:LIdent ("=" value:ExprTppl)?} fields:{"," key:LIdent ("=" value:ExprTppl)?}*)?
+  "}"
+
+/----- Statements -----/
+prod ExprStmtTppl: StmtTppl = e:ExprTppl ";" -- Epxressions as statements
+prod Assign: StmtTppl = "val" var:LName (":" ty:TypeTppl)? "=" val:ExprTppl ";"
+prod If: StmtTppl =
+  "if" condition:ExprTppl
+  "{" ifTrueStmts:StmtTppl* "}"
+  ("else" "{" ifFalseStmts:StmtTppl* "}")?
+prod ForLoop: StmtTppl = "for" iterator:LName "in" range:ExprTppl "{" forStmts:StmtTppl* "}"
+prod Loop: StmtTppl = "loop" "{" body:StmtTppl* "}"
+prod Break: StmtTppl = "break" ";"
+prod Return: StmtTppl = "return" return:ExprTppl? ";"
+
+prod Print: StmtTppl = "debug" "(" (printable:ExprTppl ("," printable:ExprTppl)*)? ")" ";"
+
+/-
+Declares a model, i.e., the root of a graph. `key` is one of the
+fields of a `GraphStructure` (`zeroM`, `addM`, `zeroU`, `addU`,
+`swapM`, `updateMU`), `inline`, or, with `target` naming an event,
+`hasUpdate` or `hasDelete`.
+-/
+prod Model: StmtTppl =
+  "model" name:LName "=" root:ExprTppl
+  "{" settings:{key:LIdent target:LName? "=" value:ExprTppl ";"}* "}"
+
+/-
+Examines a step of a graph. `kind` is `create`, `update`, or `delete`,
+in which case `first` names an event, and `args` and `info` are bound
+in the body, or `done`, in which case `first` is bound in the body.
+(They are not keywords, to keep them usable as field names.)
+-/
+prod InferStep: StmtTppl =
+  "infer" target:ExprTppl
+  "{" arms:
+    { kind:LIdent first:LName
+      (hasArgs:"(" (args:LName ("," args:LName)*)? ")" binder:LName)?
+      "{" body:StmtTppl* "}"
+    }*
+  "}"

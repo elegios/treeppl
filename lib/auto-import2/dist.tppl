@@ -1,0 +1,66 @@
+import "./dist.mc"
+
+// A distribution is anything that can be sampled from and that can
+// give the log-density (or log-probability) of a value.
+type Dist[A] = Dist {sample : Function() => A, logObserve : Function(A) => Real}
+
+function setSeed(seed : Int) {
+  distSetSeed(seed);
+}
+
+function bernoulli(p : Real) => Dist[Bool] {
+  return Dist
+    { sample = function() => Bool { return distBernoulliSample(p); }
+    , logObserve = function(x : Bool) => Real { return distBernoulliLogPmf(p)(x); }
+    };
+}
+
+function beta(a : Real, b : Real) => Dist[Real] {
+  return Dist
+    { sample = function() => Real { return distBetaSample(a)(b); }
+    , logObserve = function(x : Real) => Real { return distBetaLogPdf(a)(b)(x); }
+    };
+}
+
+function gaussian(mean : Real, dev : Real) => Dist[Real] {
+  return Dist
+    { sample = function() => Real { return distGaussianSample(mean)(dev); }
+    , logObserve = function(x : Real) => Real { return distGaussianLogPdf(mean)(dev)(x); }
+    };
+}
+
+function exponential(rate : Real) => Dist[Real] {
+  return Dist
+    { sample = function() => Real { return distExponentialSample(rate); }
+    , logObserve = function(x : Real) => Real { return distExponentialLogPdf(rate)(x); }
+    };
+}
+
+function gamma(shape : Real, scale : Real) => Dist[Real] {
+  return Dist
+    { sample = function() => Real { return distGammaSample(shape)(scale); }
+    , logObserve = function(x : Real) => Real { return distGammaLogPdf(shape)(scale)(x); }
+    };
+}
+
+function poisson(rate : Real) => Dist[Int] {
+  return Dist
+    { sample = function() => Int { return distPoissonSample(rate); }
+    , logObserve = function(x : Int) => Real { return distPoissonLogPmf(rate)(x); }
+    };
+}
+
+function uniform(a : Real, b : Real) => Dist[Real] {
+  return Dist
+    { sample = function() => Real { return distUniformSample(a)(b); }
+    , logObserve = function(x : Real) => Real { return distUniformLogPdf(a)(b)(x); }
+    };
+}
+
+// Both bounds are inclusive
+function uniformDiscrete(a : Int, b : Int) => Dist[Int] {
+  return Dist
+    { sample = function() => Int { return distUniformDiscreteSample(a)(b); }
+    , logObserve = function(x : Int) => Real { return distUniformDiscreteLogPdf(a)(b)(x); }
+    };
+}

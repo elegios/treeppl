@@ -3,4 +3,7 @@ include_rules
 : treeppl.syn |> mi syn %f %o |> treeppl-ast.mc
 : tpplc.mc | treeppl-ast.mc |> ^ mi compile %f --output %o^ cp %i treeppl-ast.mc; mi compile %f --output %o; e=$?; rm treeppl-ast.mc; exit $e |> tpplc <tpplc>
 
+: treeppl2.syn |> mi syn %f %o |> treeppl2-ast.mc
+: tpplc2.mc | treeppl2-ast.mc |> ^ mi compile %f --output %o^ cp %i treeppl2-ast.mc; mi compile %f --output %o; e=$?; rm treeppl2-ast.mc; exit $e |> tpplc2 <tpplc2>
+
 run &(genrules) --tup-rules $(ROOT)

@@ -1,0 +1,103 @@
+// A model with stochastic control flow, run with likelihood weighting
+// (importance sampling with the prior as the proposal): every
+// iteration redraws every `assume`, thus the second `assume` is
+// created and deleted as the first one changes.
+
+event assume[A](dist : Dist[A]) => A
+event observe[A](value : A, dist : Dist[A])
+
+function branchModel(flips : Bool[]) => Bool {
+  val b = assume(bernoulli(0.5));
+  val p = 0.2;
+  if b {
+    // This `assume` only exists while `b` is true
+    val x = assume(bernoulli(0.9));
+    if x {
+      val p = 0.8;
+    } else {
+      val p = 0.3;
+    }
+  }
+  for f in flips {
+    observe(f, bernoulli(p));
+  }
+  return b;
+}
+
+function addInt(a : Int, b : Int) => Int { return a + b; }
+function swapInt(a : Int, b : Int) => Int { return b - a; }
+function always(m : Int) => Bool { return true; }
+
+infer(flips : Bool[]) {
+  // The marker of a (sub-)graph is the number of `assume`s in it
+  model graph = branchModel(flips) {
+    zeroM = 0;
+    addM = addInt;
+    zeroU = 0;
+    addU = addInt;
+    swapM = swapInt;
+    updateMU = addInt;
+    // Events are only told that they are deleted if asked for
+    hasDelete assume = true;
+  }
+
+  val iterations = 100000;
+  val iteration = 0;
+  val logWeight = 0.0;
+  val totalWeight = 0.0;
+  val totalWeightTrue = 0.0;
+  val creates = 0;
+  val deletes = 0;
+
+  loop {
+    infer graph {
+      create assume(dist) info {
+        val creates = creates + 1;
+        val graph = info.next(1, {}, dist.sample());
+      }
+      update assume(dist) info {
+        val graph = info.update(0, {}, dist.sample());
+      }
+      delete assume(dist) info {
+        val deletes = deletes + 1;
+        val graph = info.next();
+      }
+      create observe(value, dist) info {
+        val logWeight = logWeight + dist.logObserve(value);
+        val graph = info.next(0, {}, {});
+      }
+      update observe(value, dist) info {
+        val logWeight = logWeight + dist.logObserve(value);
+        val graph = info.keep(0, {});
+      }
+      done info {
+        // The graph keeps the marker up to date as events come and go
+        val expected = 1;
+        if info.result {
+          val expected = 2;
+        }
+        if info.newMarker != expected {
+          error("The marker does not match the number of assumes");
+        }
+
+        val weight = exp(logWeight);
+        val totalWeight = totalWeight + weight;
+        if info.result {
+          val totalWeightTrue = totalWeightTrue + weight;
+        }
+        val iteration = iteration + 1;
+        if iteration >= iterations {
+          break;
+        }
+        val logWeight = 0.0;
+        val graph = info.startUpdate(always);
+      }
+    }
+  }
+  printLn(real2string(totalWeightTrue / totalWeight));
+  // Each delete matches an earlier create, and what remains is what
+  // the marker says is there: one `assume` if `b` ended up false,
+  // otherwise two
+  printLn(int2string(creates - deletes));
+  printLn(bool2string(deletes > 1000));
+}

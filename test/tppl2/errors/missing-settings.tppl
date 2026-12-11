@@ -1,0 +1,9 @@
+event assume[A](dist : Dist[A]) with A => A
+event log(msg : String)
+function addInt(a : Int, b : Int) => Int { return a + b; }
+function always(m : Int) => Bool { return true; }
+
+function g() => Real { return assume(beta(1.0, 1.0)); }
+infer() {
+  model m = g() { zeroM = 0; addM = addInt; }
+}

@@ -1,0 +1,100 @@
+// Exercises the parts of the language that the other tests don't
+
+type Tree =
+  | Leaf {age : Real}
+  | Node {left : Tree, right : Tree, age : Real}
+
+type Config = Config {scale : Real, names : String[]}
+
+event assume[A](dist : Dist[A]) => A
+// An event without a local state, a return, or type parameters
+event log(msg : String)
+// No parameters at all, and several
+event tick()
+event pair(a : Int, b : Int) with Int => Int
+
+function countLeaves(tree : Tree) => Int {
+  if tree is Node {
+    return countLeaves(tree.left) + countLeaves(tree.right);
+  }
+  return 1;
+}
+
+function applyTwice(f : Function(Int, Int) => Int, x : Int) => Int {
+  return f(f(x, 1), 2);
+}
+
+function featureModel(tree : Tree, scale : Real, names : String[]) => Real {
+  log("start");
+  tick();
+  // An event is an ordinary function
+  val n = applyTwice(pair, countLeaves(tree));
+  val total = 0.0;
+  for name in names {
+    if length(name) == 4 {
+      break;
+    }
+    log(name);
+    val total = total + scale;
+  }
+  return total + Real(n);
+}
+
+function addInt(a : Int, b : Int) => Int { return a + b; }
+function swapInt(a : Int, b : Int) => Int { return b - a; }
+function always(m : Int) => Bool { return true; }
+
+// The `info` of an arm has a type that can be named
+function answerPair(info : CreateInfo[Int, Int, Real, Int, Int], a : Int, b : Int) => GraphStep[Int, Int, Real] {
+  return info.next(1, a, a + b);
+}
+
+infer(tree : Tree, config : Config, flag : Bool) {
+  setSeed(0);
+  val names = config.names;
+  // `scale` is a local variable, i.e., an input of the graph
+  val scale = config.scale * 2.0;
+  model graph = featureModel(tree, scale, names) {
+    zeroM = 0;
+    addM = addInt;
+    zeroU = 0;
+    addU = addInt;
+    swapM = swapInt;
+    updateMU = addInt;
+    inline = false;
+    hasUpdate log = false;
+    hasUpdate tick = false;
+  }
+  val round = 0;
+  loop {
+    infer graph {
+      create log(msg) info {
+        printLn(concat("log: ", msg));
+        val graph = info.next(0, {}, {});
+      }
+      create tick() info {
+        printLn("tick");
+        // A continuation can be stored without being called
+        val next = info.next;
+        val graph = next(0, {}, {});
+      }
+      create pair(a, b) info {
+        val graph = answerPair(info, a, b);
+      }
+      update pair(a, b) info {
+        printLn(concat("update pair with local state ", int2string(info.localState)));
+        val graph = info.update(0, info.localState, a + b + 100);
+      }
+      done info {
+        printLn(real2string(info.result));
+        printLn(int2string(info.newMarker));
+        val round = round + 1;
+        if round >= 2 {
+          break;
+        }
+        val graph = info.startUpdate(always);
+      }
+    }
+  }
+  printLn(bool2string(flag));
+}

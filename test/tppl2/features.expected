@@ -1,0 +1,15 @@
+log: start
+tick
+log: a
+log: b
+7.
+2
+log: start
+tick
+update pair with local state 3
+update pair with local state 4
+log: a
+log: b
+207.
+2
+true

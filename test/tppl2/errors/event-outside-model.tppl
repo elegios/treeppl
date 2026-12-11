@@ -1,0 +1,10 @@
+event assume[A](dist : Dist[A]) with A => A
+event log(msg : String)
+function addInt(a : Int, b : Int) => Int { return a + b; }
+function always(m : Int) => Bool { return true; }
+
+function f() => Real { return assume(beta(1.0, 1.0)); }
+infer() {
+  val x = f();
+  printLn(real2string(x));
+}

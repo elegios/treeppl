@@ -1,0 +1,25 @@
+import "stdlib::common.mc"
+import "./debug.mc"
+
+function error[A](msg : String) => A {
+  return crash(msg);
+}
+
+// Printing to standard output, i.e., the output of the program
+function print(msg : String) {
+  printOut(msg);
+}
+
+function printLn(msg : String) {
+  printOutLn(msg);
+}
+
+// Printing to standard error
+function printError(msg : String) {
+  printErr(msg);
+}
+
+function printErrorLn(msg : String) {
+  printErr(msg);
+  printErr("\n");
+}

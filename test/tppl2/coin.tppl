@@ -1,0 +1,99 @@
+// A coin-flip model with a single-site Metropolis-Hastings runner.
+
+// The local state of an `assume` is the value it had before the
+// current proposal, which lets a runner undo the proposal
+event assume[A](dist : Dist[A]) with A => A
+event observe[A](value : A, dist : Dist[A])
+
+function coinModel(flips : Bool[]) => Real {
+  val p = assume(beta(1.0, 1.0));
+  for f in flips {
+    observe(f, bernoulli(p));
+  }
+  return p;
+}
+
+function zeroInt() => Int { return 0; }
+function addInt(a : Int, b : Int) => Int { return a + b; }
+function swapInt(a : Int, b : Int) => Int { return b - a; }
+
+function always(m : Int) => Bool { return true; }
+
+infer(flips : Bool[]) {
+  model coin = coinModel(flips) {
+    zeroM = 0;
+    addM = addInt;
+    zeroU = 0;
+    addU = addInt;
+    swapM = swapInt;
+    updateMU = addInt;
+  }
+
+  val iterations = 20000;
+  val iteration = 0;
+  val total = 0.0;
+
+  // The log-likelihood of the current state, and of the proposal
+  // being built
+  val logLik = 0.0;
+  val newLogLik = 0.0;
+  val first = true;
+  val startUpdate = always;
+  val undo = false;
+
+  loop {
+    infer coin {
+      create assume(dist) info {
+        val s = dist.sample();
+        val coin = info.next(1, s, s);
+      }
+      update assume(dist) info {
+        if undo {
+          // Rejected: put the previous value back
+          val coin = info.update(0, info.localState, info.localState);
+        } else {
+          val s = dist.sample();
+          // Remember the previous value as local state, to be able to undo
+          val coin = info.update(0, info.prevReturn, s);
+        }
+      }
+      create observe(value, dist) info {
+        val newLogLik = newLogLik + dist.logObserve(value);
+        val coin = info.next(0, {}, {});
+      }
+      update observe(value, dist) info {
+        val newLogLik = newLogLik + dist.logObserve(value);
+        val coin = info.keep(0, {});
+      }
+      done info {
+        if first {
+          val first = false;
+          val logLik = newLogLik;
+        } else {
+          if undo {
+            val undo = false;
+          } else {
+            // Proposals are from the prior, thus the acceptance ratio
+            // is the likelihood ratio
+            val u = uniform(0.0, 1.0);
+            if log(u.sample()) < newLogLik - logLik {
+              val logLik = newLogLik;
+            } else {
+              val undo = true;
+            }
+          }
+        }
+        if !undo {
+          val iteration = iteration + 1;
+          val total = total + info.result;
+          if iteration >= iterations {
+            break;
+          }
+        }
+        val newLogLik = 0.0;
+        val coin = info.startUpdate(always);
+      }
+    }
+  }
+  printLn(real2string(total / Real(iterations)));
+}

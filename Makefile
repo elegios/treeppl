@@ -24,6 +24,18 @@ build/src/treeppl-ast.mc: src/treeppl.syn
 	mkdir -p `dirname $@`
 	mi syn $< $@
 
+# The prototype compiler that compiles models to graphs, see `src/tpplc2.mc`
+build/tpplc2: build/src/treeppl2-ast.mc $(shell find src -path 'src/lib' -prune -o \( -name "*.mc" -o -name "*.syn" \) -print)
+	cp build/src/treeppl2-ast.mc src/treeppl2-ast.mc; mi compile src/tpplc2.mc --output $@; e=$$?; rm src/treeppl2-ast.mc; exit $$e
+
+build/src/treeppl2-ast.mc: src/treeppl2.syn
+	mkdir -p `dirname $@`
+	mi syn $< $@
+
+.PHONY: test-tpplc2
+test-tpplc2: build/tpplc2
+	test/tppl2/run.sh $(current_dir)build/tpplc2
+
 install: build/${tppl_name}
 	echo "Make sure you extend the MCORE_LIBS variable with"
 	mkdir -p ${bin_path} `dirname ${lib_path}`
@@ -50,6 +62,6 @@ test: build/${tppl_name} misc/test
 	$(MAKE) -C test/ TPPLC=$(current_dir)build/${tppl_name}
 
 clean:
-	rm -f src/treeppl-ast.mc
+	rm -f src/treeppl-ast.mc src/treeppl2-ast.mc
 	rm -rf build/*
 	rm -f out compile
