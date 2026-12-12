@@ -1,0 +1,325 @@
+// Lightweight MCMC with aligned and unaligned `assume`s, written as a
+// runner of a graph. It follows the semantics of `mcmc-lightweight`
+// with alignment in `tpplc`:
+//
+// * A global step draws every `assume` anew from its prior.
+// * A local step picks one aligned `assume` uniformly and proposes a
+//   new value from its drift kernel. Every other `assume` that is
+//   affected keeps its value, if it is still there.
+// * The acceptance ratio is the ratio of weights, times the ratio of
+//   the prior densities of the values that were kept (their
+//   distributions may have changed), times the Hastings ratio of the
+//   drift kernel.
+// * With `refresh` there is a third kind of step, chosen as often as
+//   each aligned `assume` is: draw every unaligned `assume` anew from
+//   its prior, and keep the aligned ones. (See the note below.)
+//
+// One difference: `tpplc` re-uses unaligned values by position, up to
+// the first point where the run diverges from the previous one. Here
+// a value is re-used if what it depends on says that it can be.
+//
+// NOTE: that difference matters. In `tpplc` a local step that changes
+// the control flow draws the unaligned values after that point anew,
+// also those that have nothing to do with the change. Here an
+// unaligned value that depends on no aligned value is only ever drawn
+// anew by a global step, which makes the chain get stuck in models
+// where global steps are (almost) never accepted. `refresh` is there
+// to make up for it.
+//
+// Lines marked with `@count` are only present in builds that count
+// events; they are removed otherwise (see `gen.py`).
+
+// The local state of each event is its current contribution: for an
+// `assume` the log-density of its value, for the others the log-weight.
+event assumeAligned[A](dist : Dist[A], drift : Function(A) => Dist[A]) with Real => A
+event assumeUnaligned[A](dist : Dist[A]) with Real => A
+event observe[A](value : A, dist : Dist[A]) with Real
+event logWeight(w : Real) with Real
+
+function mcmcNoRestart[M, U](p : Function(M) => Bool) => GraphStep[M, U, Real[]] {
+  return error("There is no accepted state to restart from");
+}
+
+// Runs `iterations` iterations on a model that returns two numbers,
+// and prints the mean of each over the iterations after `burnIn`.
+//
+// The markers of the graph are opaque here:
+// * `alignedMarker(k)` is the marker of the `k`th aligned `assume`,
+//   `unalignedMarker` the marker of each unaligned one, and `noMarker`
+//   the marker of everything else.
+// * `targetOne(k)` must be true for (at least) every part of the graph
+//   that contains the `k`th aligned assume, and for no other `assume`.
+// * `targetUnaligned` must be true for every unaligned `assume`, and
+//   for no aligned one.
+// * `targetAll` must be true for every `assume`.
+// * `noUpdate` is the update of a marker that does not change.
+//
+// With `shortcut` a proposal is rejected as soon as its weight is
+// known to be zero, without running the rest of the update.
+function runMcmc[M, U](
+  graph0 : GraphStep[M, U, Real[]],
+  noUpdate : U,
+  noMarker : M,
+  unalignedMarker : M,
+  alignedMarker : Function(Int) => M,
+  targetOne : Function(Int) => Function(M) => Bool,
+  targetUnaligned : Function(M) => Bool,
+  targetAll : Function(M) => Bool,
+  refresh : Bool,
+  iterations : Int,
+  burnIn : Int,
+  globalProb : Real,
+  shortcut : Bool
+) {
+  val startTime = wallTimeMs();
+  val negInf = log(0.0);
+
+  val graph = graph0;
+  // Until the first state with a non-zero weight has been found
+  val initializing = true;
+  val initTries = 1;
+  val initTime = 0.0;
+  val nAligned = 0;
+
+  // The kind of step being taken
+  val isGlobal = true;
+  val isRefresh = false;
+  // The accepted state: its log-weight, how to start an update from
+  // it, and its result
+  val w = 0.0;
+  val restart = mcmcNoRestart;
+  val current = [0.0, 0.0];
+  // The proposal being built: its log-weight, the log of the ratio of
+  // the densities of kept values, and the log of the Hastings ratio
+  val wNew = 0.0;
+  val reuse = 0.0;
+  val hastings = 0.0;
+
+  val iteration = 0;
+  val accepted = 0;
+  val kept = 0;
+  val sum0 = 0.0;
+  val sum1 = 0.0;
+  val needMove = false;
+
+  val createAligned = 0; //@count
+  val updateAligned = 0; //@count
+  val createUnaligned = 0; //@count
+  val updateUnaligned = 0; //@count
+  val createObserve = 0; //@count
+  val updateObserve = 0; //@count
+  val deleteObserve = 0; //@count
+  val createWeight = 0; //@count
+  val updateWeight = 0; //@count
+  val deleteWeight = 0; //@count
+  val aborts = 0; //@count
+
+  loop {
+    // Set if the proposal is abandoned, and when the graph is done
+    val abort = false;
+    val finished = false;
+    val doneRestart = restart;
+    val doneResult = current;
+
+    infer graph {
+      create assumeAligned(dist, drift) info {
+        val createAligned = createAligned + 1; //@count
+        val s = dist.sample();
+        val graph = info.next(alignedMarker(nAligned), dist.logObserve(s), s);
+        val nAligned = nAligned + 1;
+      }
+      update assumeAligned(dist, drift) info {
+        val updateAligned = updateAligned + 1; //@count
+        if isGlobal {
+          val s = dist.sample();
+          val graph = info.update(noUpdate, dist.logObserve(s), s);
+        } else {
+          if info.targeted {
+            // The chosen `assume`: propose from its drift kernel
+            val old = info.prevReturn;
+            val kernel = drift(old);
+            val s = kernel.sample();
+            val lp = dist.logObserve(s);
+            val back = drift(s);
+            val reuse = reuse + lp - info.localState;
+            val hastings = hastings + back.logObserve(old) - kernel.logObserve(s);
+            val graph = info.update(noUpdate, lp, s);
+          } else {
+            // Its distribution changed: keep the value
+            val lp = dist.logObserve(info.prevReturn);
+            val reuse = reuse + lp - info.localState;
+            val graph = info.keep(noUpdate, lp);
+          }
+        }
+      }
+
+      create assumeUnaligned(dist) info {
+        val createUnaligned = createUnaligned + 1; //@count
+        val s = dist.sample();
+        val graph = info.next(unalignedMarker, dist.logObserve(s), s);
+      }
+      update assumeUnaligned(dist) info {
+        val updateUnaligned = updateUnaligned + 1; //@count
+        if isGlobal || isRefresh {
+          val s = dist.sample();
+          val graph = info.update(noUpdate, dist.logObserve(s), s);
+        } else {
+          val lp = dist.logObserve(info.prevReturn);
+          val reuse = reuse + lp - info.localState;
+          val graph = info.keep(noUpdate, lp);
+        }
+      }
+
+      create observe(value, dist) info {
+        val createObserve = createObserve + 1; //@count
+        val lp = dist.logObserve(value);
+        val wNew = wNew + lp;
+        if shortcut && lp == negInf {
+          val abort = true;
+        } else {
+          val graph = info.next(noMarker, lp, {});
+        }
+      }
+      update observe(value, dist) info {
+        val updateObserve = updateObserve + 1; //@count
+        if info.eventUpdated {
+          val lp = dist.logObserve(value);
+          val wNew = wNew + lp - info.localState;
+          if shortcut && lp == negInf {
+            val abort = true;
+          } else {
+            val graph = info.keep(noUpdate, lp);
+          }
+        } else {
+          val graph = info.keep(noUpdate, info.localState);
+        }
+      }
+      delete observe(value, dist) info {
+        val deleteObserve = deleteObserve + 1; //@count
+        val wNew = wNew - info.localState;
+        val graph = info.next();
+      }
+
+      create logWeight(lw) info {
+        val createWeight = createWeight + 1; //@count
+        val wNew = wNew + lw;
+        if shortcut && lw == negInf {
+          val abort = true;
+        } else {
+          val graph = info.next(noMarker, lw, {});
+        }
+      }
+      update logWeight(lw) info {
+        val updateWeight = updateWeight + 1; //@count
+        if info.eventUpdated {
+          val wNew = wNew + lw - info.localState;
+          if shortcut && lw == negInf {
+            val abort = true;
+          } else {
+            val graph = info.keep(noUpdate, lw);
+          }
+        } else {
+          val graph = info.keep(noUpdate, info.localState);
+        }
+      }
+      delete logWeight(lw) info {
+        val deleteWeight = deleteWeight + 1; //@count
+        val wNew = wNew - info.localState;
+        val graph = info.next();
+      }
+
+      done info {
+        val finished = true;
+        val doneRestart = info.startUpdate;
+        val doneResult = info.result;
+      }
+    }
+
+    if abort || finished {
+      if abort { //@count
+        val aborts = aborts + 1; //@count
+      } //@count
+      if initializing {
+        if finished && wNew > negInf {
+          val initializing = false;
+          val initTime = wallTimeMs() - startTime;
+          val w = wNew;
+          val restart = doneRestart;
+          val current = doneResult;
+          val needMove = true;
+        } else {
+          // Like `tpplc`: run the model from scratch until the weight
+          // is non-zero
+          val graph = graph0;
+          val nAligned = 0;
+          val wNew = 0.0;
+          val initTries = initTries + 1;
+          val needMove = false;
+        }
+      } else {
+        if finished && log(randomReal()) < wNew - w + reuse + hastings {
+          val w = wNew;
+          val restart = doneRestart;
+          val current = doneResult;
+          val accepted = accepted + 1;
+        }
+        // Otherwise `restart` still starts from the previous state,
+        // which is all it takes to reject
+        val iteration = iteration + 1;
+        if iteration > burnIn {
+          val kept = kept + 1;
+          val sum0 = sum0 + current[1];
+          val sum1 = sum1 + current[2];
+        }
+        val needMove = true;
+      }
+
+      if needMove {
+        if iteration >= iterations {
+          break;
+        }
+        val isGlobal = randomReal() < globalProb;
+        val wNew = w;
+        val reuse = 0.0;
+        val hastings = 0.0;
+        val isRefresh = false;
+        if isGlobal {
+          val graph = restart(targetAll);
+        } else {
+          val site = 0;
+          if refresh {
+            val site = randomInt(nAligned + 1);
+          } else {
+            val site = randomInt(nAligned);
+          }
+          if site == nAligned {
+            val isRefresh = true;
+            val graph = restart(targetUnaligned);
+          } else {
+            val graph = restart(targetOne(site));
+          }
+        }
+      }
+    }
+  }
+
+  val inferTime = wallTimeMs() - startTime - initTime;
+  printLn(concat("mean0 ", real2string(sum0 / Real(kept))));
+  printLn(concat("mean1 ", real2string(sum1 / Real(kept))));
+  printLn(concat("acceptRate ", real2string(Real(accepted) / Real(iterations))));
+  printLn(concat("aligned ", int2string(nAligned)));
+  printLn(concat("initTries ", int2string(initTries)));
+  printLn(concat("initMs ", real2string(initTime)));
+  printLn(concat("inferMs ", real2string(inferTime)));
+  printLn(concat("createAligned ", int2string(createAligned))); //@count
+  printLn(concat("updateAligned ", int2string(updateAligned))); //@count
+  printLn(concat("createUnaligned ", int2string(createUnaligned))); //@count
+  printLn(concat("updateUnaligned ", int2string(updateUnaligned))); //@count
+  printLn(concat("createObserve ", int2string(createObserve))); //@count
+  printLn(concat("updateObserve ", int2string(updateObserve))); //@count
+  printLn(concat("deleteObserve ", int2string(deleteObserve))); //@count
+  printLn(concat("createWeight ", int2string(createWeight))); //@count
+  printLn(concat("updateWeight ", int2string(updateWeight))); //@count
+  printLn(concat("deleteWeight ", int2string(deleteWeight))); //@count
+  printLn(concat("aborts ", int2string(aborts))); //@count
+}

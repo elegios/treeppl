@@ -64,3 +64,13 @@ function uniformDiscrete(a : Int, b : Int) => Dist[Int] {
     , logObserve = function(x : Int) => Real { return distUniformDiscreteLogPdf(a)(b)(x); }
     };
 }
+
+// A uniformly random number between 0 and 1
+function randomReal() => Real {
+  return distRandomReal({});
+}
+
+// A uniformly random integer `i` with `0 <= i < n`
+function randomInt(n : Int) => Int {
+  return distUniformDiscreteSample(0)(n - 1);
+}

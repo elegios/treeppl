@@ -169,6 +169,62 @@ infer(flips : Bool[]) {
 }
 -/
 
+-- === Performance: do these first ===
+--
+-- Measured on `crbd` (see `test/tppl2/crbd/README.md`). The cost of a
+-- compiled model is mostly garbage collection of new graph versions
+-- (85% of a global step, 55-65% of a local step), not the code that
+-- computes them. Four things address that with little or no compiler
+-- work, and they stack:
+--
+-- 1. Run with a larger minor heap, e.g., `OCAMLRUNPARAM=s=4M` (words)
+--    or more. 2-4x faster, no code change. Not yet the default in
+--    generated programs; it should be.
+-- 2. Build with an flambda OCaml (`-O3`, which is already passed).
+--    15-30% faster. Do NOT add `-unbox-closures`, it gives the gain
+--    back and makes compilation much slower.
+-- 3. `inline = true;` in the `model` block. It inlines what the root
+--    of the model calls outside of any `if`/`match` into the top
+--    layer; calls under a branch are blocks either way. On `crbd`:
+--    20% less allocation and 26% less time on global steps, 13% and
+--    27% on local steps of the base model, but 19% MORE allocation
+--    (6% less time) on local steps of the aligned model. So it is not
+--    a clear win; measure per model.
+--    It used to give wrong results (stale weights), because the block
+--    analysis in `compile.mc` numbered the values of the top layer
+--    from 0 instead of from the number of inputs of the graph. That
+--    is fixed; earlier measurements of it (35-61% less allocation)
+--    were of the broken version and are void. With the fix, inlined
+--    and not inlined give bit-identical chains on models without
+--    unaligned draws, and the incrementally kept weight matches a
+--    from-scratch computation. On `crbd` the chains still differ for
+--    the same seed, since events of the top layer are created in a
+--    different order, but acceptance rates and posterior means agree.
+-- 4. In the runner library: use an integer marker, not a record
+--    (25-30% faster), and reject as soon as the accumulated weight is
+--    `-inf` (removes most of the cost of global steps).
+--
+-- Three more need small compiler changes. They were only tried in
+-- scratch copies and are NOT in the code; they remove different
+-- things, so their savings add up (together: 7-14% less allocation,
+-- 18-25% less time, a 20% smaller stored graph):
+--
+-- 5. Unbox the `BAF` constructor (`[@@unboxed]` on its OCaml type, in
+--    `ocaml/pprint.mc`). 5-8% less allocation, about 14% less time,
+--    one object less per layer. Do it for `BAF` specifically or as an
+--    opt-in: `constructorTag` reads the tag of the heap block, so
+--    unboxing every single-constructor type would break comparisons.
+-- 6. One closure per layer for both update and delete, with a flag
+--    saying which (`compile.mc`). 7% less allocation and 21% less
+--    promotion on local steps, little on global steps.
+-- 7. A static graph structure: the fields of the `model` block as
+--    top-level definitions used directly by the graph (`graph.mc`).
+--    Only matters without flambda (5% less allocation), flambda
+--    already resolves it.
+--
+-- Compile-time data (`--data`) is not one of them: it is slower to
+-- run and much slower to compile.
+--
 -- === Learnings and workarounds ===
 --
 -- What was needed to make the above work, beyond what the task
@@ -326,17 +382,36 @@ infer(flips : Bool[]) {
 --
 -- Writing runners in the language (see `test/tppl2`):
 --
+-- * A graph is a persistent value: every step, including each
+--   `done`, can be continued from any number of times. Rejecting a
+--   proposal thus takes nothing more than starting the next update
+--   from the `startUpdate` of the last accepted `done` instead of the
+--   latest one (see `test/tppl2/crbd/mcmc.tppl`). Nothing needs to be
+--   undone, also when the proposal changed the shape of the graph.
+--   (`coin.tppl` undoes a rejected proposal by hand, through the
+--   `localState` of the event, and `branch.tppl` uses likelihood
+--   weighting; both predate this observation, neither is needed.)
 -- * A value whose type is existential in an arm (e.g., what an
 --   `assume` returned) cannot be stored in a variable that outlives
---   the arm. A runner can thus only keep such values in the
---   `localState` of the event itself. `coin.tppl` does that to undo
---   a rejected proposal, but it isn't enough when the graph changes
---   shape: the previous value of a deleted event is gone, thus a
---   rejected proposal cannot be undone exactly. `branch.tppl` uses
---   likelihood weighting instead for that reason.
+--   the arm. A runner can only keep such values in the `localState`
+--   of the event itself.
 -- * The predicate given to `startUpdate` must distribute over `addM`,
 --   which makes "the n:th event" inexpressible with a counting marker.
---   The tests target everything and decide what to do per event.
+--   The small tests target everything and decide what to do per
+--   event; `test/tppl2/crbd/markers.tppl` has two markers that can
+--   target one particular event. Note that a marker cannot be a mere
+--   flag for "something of this kind is here" if such things can be
+--   deleted: it must be possible to remove one of them again.
+-- * Reuse by dependency ("keep every value that still exists") is
+--   not the reuse of `mcmc-lightweight` (by position, drawing anew
+--   after the first divergence), and mixes differently: see
+--   `test/tppl2/crbd/README.md`, where the port of an aligned `crbd`
+--   is correct on a small tree but far slower to reach the posterior
+--   on a large one, for reasons not yet known.
+-- * A marker that is a record is noticeably slower than one that is
+--   an integer (same file).
+-- * Imports are not transitive: a file that uses an event must import
+--   the file that declares it, also if another import already does.
 --
 -- The environment:
 --

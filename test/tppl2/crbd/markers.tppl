@@ -1,0 +1,95 @@
+// Two ways of marking the parts of a graph for `runMcmc`.
+
+// === Ranges ===
+//
+// The marker of a part of the graph is a range that contains the
+// (indices of the) aligned `assume`s in it, and the number of
+// unaligned `assume`s in it. The range never changes: aligned
+// `assume`s are neither created nor deleted after the graph has been
+// created. `rangeSwap` checks that assumption, and the update of a
+// marker is thus only the change of the number of unaligned `assume`s.
+
+type Range = Range {lo : Int, hi : Int, unaligned : Int}
+
+function rangeEmpty() => Range {
+  return Range {lo = 0, hi = 0, unaligned = 0};
+}
+
+function rangeAdd(a : Range, b : Range) => Range {
+  val n = a.unaligned + b.unaligned;
+  if a.lo >= a.hi { return Range {lo = b.lo, hi = b.hi, unaligned = n}; }
+  if b.lo >= b.hi { return Range {lo = a.lo, hi = a.hi, unaligned = n}; }
+  return Range {lo = minInt(a.lo, b.lo), hi = maxInt(a.hi, b.hi), unaligned = n};
+}
+
+function rangeSwap(a : Range, b : Range) => Int {
+  if (a.lo >= a.hi && b.lo >= b.hi) || (a.lo == b.lo && a.hi == b.hi) {
+    return b.unaligned - a.unaligned;
+  }
+  return error("The aligned assumes in a part of the graph changed");
+}
+
+function rangeUpdate(m : Range, u : Int) => Range {
+  return Range {lo = m.lo, hi = m.hi, unaligned = m.unaligned + u};
+}
+
+function rangeAddUpdate(a : Int, b : Int) => Int {
+  return a + b;
+}
+
+function rangeAligned(k : Int) => Range {
+  return Range {lo = k, hi = k + 1, unaligned = 0};
+}
+
+function rangeUnaligned() => Range {
+  return Range {lo = 0, hi = 0, unaligned = 1};
+}
+
+function rangeTargetOne(k : Int) => Function(Range) => Bool {
+  return function(m : Range) => Bool { return m.lo <= k && k < m.hi; };
+}
+
+function rangeTargetUnaligned(m : Range) => Bool {
+  return m.unaligned > 0;
+}
+
+// NOTE: also true for the parts without an `assume`
+function rangeTargetAll(m : Range) => Bool {
+  return true;
+}
+
+// === Bits ===
+//
+// The marker of a part of the graph is an integer. Its lowest 20 bits
+// count the unaligned `assume`s in it, and bit `20 + k` is set if it
+// contains the `k`th aligned `assume`. (A bit that merely says "there
+// is an unaligned `assume` here" would not do: a marker must be able
+// to forget one of them when it is deleted.) An update is a difference.
+
+function bitsAdd(a : Int, b : Int) => Int {
+  return a + b;
+}
+
+function bitsSwap(a : Int, b : Int) => Int {
+  return b - a;
+}
+
+function bitsAligned(k : Int) => Int {
+  if k >= 42 {
+    return error("The bit marker supports at most 42 aligned assumes");
+  }
+  return shiftLeft(1, 20 + k);
+}
+
+function bitsTargetOne(k : Int) => Function(Int) => Bool {
+  val bit = shiftLeft(1, 20 + k);
+  return function(m : Int) => Bool { return bitAnd(m, bit) != 0; };
+}
+
+function bitsTargetUnaligned(m : Int) => Bool {
+  return bitAnd(m, shiftLeft(1, 20) - 1) != 0;
+}
+
+function bitsTargetAll(m : Int) => Bool {
+  return m != 0;
+}

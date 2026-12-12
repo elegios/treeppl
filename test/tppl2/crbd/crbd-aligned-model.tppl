@@ -1,0 +1,137 @@
+// Constant rate birth-death (CRBD) using explicit simulation; a
+// variant of `crbd-model.tppl` where the time until the first hidden
+// event on each branch of the tree is an aligned draw (one per
+// branch), in addition to `lambda` and `epsilon`. The corresponding
+// program for `tpplc` is `crbd-aligned-tpplc.tppl`.
+
+import "./mcmc.tppl"
+
+type Globals = Globals {
+    lambda:     Real,
+    mu:         Real,
+    rho:        Real
+}
+
+// How a draw that isn't aligned is made. (`gen.py` replaces the body
+// with `return dist.sample();` for the variant without events.)
+function drawUnaligned[A](dist : Dist[A]) => A {
+  return assumeUnaligned(dist);
+}
+
+// Get an estimate of the probability of the MRCA being detected under given parameter values
+function numTrialsUntilMRCADetection(g: Globals, tRoot: Real, mMax: Int) => Int {
+    if (mMax == 0) {
+        return 0;
+    }
+
+    // Check if both MRCA descendants are detected
+    if (isDetected(g, tRoot) && isDetected(g, tRoot)) {
+        return 1;    // We are detected, terminate!
+    } else {
+        // MRCA is not detected, continue recursion
+        return (1 + numTrialsUntilMRCADetection(g, tRoot, mMax-1));
+    }
+}
+
+// Forward simulation determining whether a tree survives and is detected (sampled)
+function isDetected(g: Globals, tBegin: Real) => Bool {
+
+    val waitingTime = drawUnaligned(exponential(g.lambda+g.mu));
+    val newTime = tBegin - waitingTime;
+
+    if (newTime < 0.0) {
+        val detected = drawUnaligned(bernoulli(g.rho));
+        return detected;
+    }
+
+    val isSpeciation = drawUnaligned(bernoulli(g.lambda/(g.lambda+g.mu)));
+    if (isSpeciation) {
+        return (isDetected(g, newTime) || isDetected(g, newTime));
+    }
+    return false;
+}
+
+// Simulate hidden speciation along an observed branch
+function simHiddenSpeciation(g: Globals, startTime: Real, endTime: Real) {
+    val waitingTime = drawUnaligned(exponential(g.lambda));
+    return simHiddenSpeciationFrom(g, startTime, endTime, waitingTime);
+}
+
+// The same, given the time until the next hidden speciation
+function simHiddenSpeciationFrom(g: Globals, startTime: Real, endTime: Real, waitingTime: Real) {
+
+    val newTime = startTime - waitingTime;
+
+    // Handle speciation before end of branch
+    if (newTime > endTime) {
+        if (isDetected(g, newTime)) {
+            logWeight(log(0.0));
+            return;
+        }
+        observe(0, poisson(g.mu*waitingTime));
+        logWeight(log(2.0));
+        return simHiddenSpeciation(g, newTime, endTime);
+    }
+
+    // Passed the end, we are done
+    observe(0, poisson(g.mu*(startTime-endTime)));
+    return;
+}
+
+// Simulate process ("walk") along the observed tree
+function walk(g: Globals, parentAge: Real, node: ClockTree) {
+
+    val nodeAge = node.age;
+    // The first event on the branch is aligned, the rest are not. Its
+    // drift kernel is its prior, i.e., it is drawn anew.
+    val waitingTime = assumeAligned(
+      exponential(g.lambda),
+      function(waitingTime : Real) => Dist[Real] { return exponential(g.lambda); });
+    simHiddenSpeciationFrom(g, parentAge, nodeAge, waitingTime);
+
+    if (node is Node) {
+        observe(0.0, exponential(g.lambda));
+        walk(g, nodeAge, node.left);
+        walk(g, nodeAge, node.right);
+    } else {
+        observe(true, bernoulli(g.rho));
+    }
+}
+
+function crbd(tree: ClockTree, rho: Real) => Real[] {
+
+    // Set priors such that net diversification (lambda - mu) is likely
+    // to generate a tree of the observed size.
+    val numLeaves = int2real(countLeaves(tree));
+    val expectedTotalLeaves = numLeaves / rho;
+    val meanLambdaPrior = 2.0 * log(expectedTotalLeaves) / tree.age;
+
+    val lambda = assumeAligned(
+      gamma(1.0, meanLambdaPrior),
+      function(lambda : Real) => Dist[Real] { return uniform(max(lambda/1.1,1e-6),min(lambda*1.1,1e6)); });
+    val epsilon = assumeAligned(
+      uniform(0.0,1.0),
+      function(epsilon : Real) => Dist[Real] { return uniform(max(epsilon-0.1,0.0),min(epsilon+0.1,1.0)); });
+    val mu = epsilon * lambda;
+
+    // Pack model variables
+    val g = Globals {
+        lambda      = lambda,
+        mu          = mu,
+        rho         = rho
+    };
+
+    // Compensate for the rotation of interior nodes in the
+    // observed tree, and labeling of the leaves in the tree
+    logWeight((log(2.0) * (numLeaves - 1.0)) - logFactorial(numLeaves));
+
+    // Simulate conditional on the observed tree
+    walk(g, tree.age, tree.left);
+    walk(g, tree.age, tree.right);
+
+    // Estimate effect of conditioning on survival
+    val m = numTrialsUntilMRCADetection(g, tree.age, 1000);
+    logWeight(log(int2real(m)));
+
+    return [lambda, mu];
+}

@@ -17,3 +17,4 @@ let distUniformSample = uniformContinuousSample
 let distUniformLogPdf = uniformContinuousLogPdf
 let distUniformDiscreteSample = uniformDiscreteSample
 let distUniformDiscreteLogPdf = uniformDiscreteLogPdf
+let distRandomReal = lam. uniformContinuousSample 0. 1.

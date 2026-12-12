@@ -23,3 +23,8 @@ function printErrorLn(msg : String) {
   printErr(msg);
   printErr("\n");
 }
+
+// Wall-clock time in milliseconds, for measuring durations
+function wallTimeMs() => Real {
+  return debugWallTimeMs({});
+}

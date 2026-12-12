@@ -36,6 +36,13 @@ build/src/treeppl2-ast.mc: src/treeppl2.syn
 test-tpplc2: build/tpplc2
 	test/tppl2/run.sh $(current_dir)build/tpplc2
 
+# Benchmark of crbd, tpplc against tpplc2. Runs one process at a time,
+# takes a while. Results end up in test/tppl2/crbd/results/.
+.PHONY: bench-tpplc2
+bench-tpplc2: build/${tppl_name} build/tpplc2
+	test/tppl2/crbd/bench.py build/${tppl_name} build/tpplc2
+	test/tppl2/crbd/summary.py > test/tppl2/crbd/results/summary.md
+
 install: build/${tppl_name}
 	echo "Make sure you extend the MCORE_LIBS variable with"
 	mkdir -p ${bin_path} `dirname ${lib_path}`

@@ -114,3 +114,12 @@ function lnGamma(z: Real) => Real {
     /* Final lnGamma formula */
     return 0.5 * log(2.0 * pi) + (zz + 0.5) * log(t) - t + log(x);
 }
+
+// `x` shifted `n` bits to the left
+function shiftLeft(x : Int, n : Int) => Int {
+  return mathShiftLeft(x)(n);
+}
+
+function bitAnd(a : Int, b : Int) => Int {
+  return mathBitAnd(a)(b);
+}

@@ -203,7 +203,7 @@ lang TreePPLCompile
       (lam body. lam. lam x.
         if eqi x.depth context.functionDepth then
           match x.ty with Left (n, info)
-          then bind_ (ntype_ n [] (TyShared {info = info})) body
+          then bind_ (ntype_ n [] (TySharedUnknown {info = info})) body
           else body
         else body)
       body

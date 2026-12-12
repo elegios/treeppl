@@ -12,3 +12,5 @@ let mathModi = modi
 
 let mathMini = mini
 let mathMaxi = maxi
+let mathShiftLeft = slli
+let mathBitAnd = andi

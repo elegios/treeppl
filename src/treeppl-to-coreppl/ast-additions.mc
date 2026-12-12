@@ -52,9 +52,9 @@ lang PullNameFromConstructor = PullName + FunTypeAst + AllTypeAst
 end
 
 lang ProjMatchTypeCheck = TypeCheck + ProjMatchAst + FunTypeAst + RecordTypeAst + RecordPat
-  sem typeCheckExpr env =
+  sem typeCheckExpr env ty =
   | TmProjMatch x ->
-    let target = typeCheckExpr env x.target in
+    let target = typeInferExpr env x.target in
     match (use PullName in pullName) (tyTm target) with Some tyName then
       let constructorIsRelevant = lam pair.
         match pair with (conName, (conLvl, conTy)) in
@@ -71,7 +71,8 @@ lang ProjMatchTypeCheck = TypeCheck + ProjMatchAst + FunTypeAst + RecordTypeAst 
       let relevantConstructors = mapOption constructorIsRelevant (mapBindings env.conEnv) in
       match relevantConstructors with [c] ++ cs then
         for_ cs (lam c2. unify env [infoTy c.fieldTy, infoTy c2.fieldTy] c.fieldTy c2.fieldTy);
-        desugarTmProjMatch x.info target x.field c.fieldTy relevantConstructors
+        _checkInferred env ty
+          (desugarTmProjMatch x.info target x.field c.fieldTy relevantConstructors)
       else errorSingle [infoTm target] (join ["This value doesn't appear to have a '", sidToString x.field, "' field."])
     else errorSingle [infoTm target] "This type isn't known to be a custom type, maybe you need to add a type annotation?"
 
